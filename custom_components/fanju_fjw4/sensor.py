@@ -113,6 +113,11 @@ async def async_setup_entry(
 ) -> None:
     """Set up FanJu FJW4 sensors from a config entry."""
     coordinator = entry.runtime_data
+    coordinator.device_identifier = str(
+        coordinator.device.get("sn")
+        or coordinator.device.get("mac")
+        or entry.entry_id
+    )
     async_add_entities(
         FanjuSensor(coordinator, description) for description in SENSOR_DESCRIPTIONS
     )
@@ -134,9 +139,7 @@ class FanjuSensor(CoordinatorEntity[FanjuDataUpdateCoordinator], SensorEntity):
         self.entity_description = description
 
         device = coordinator.device
-        identifier = str(
-            device.get("sn") or device.get("mac") or coordinator.config_entry.entry_id
-        )
+        identifier = coordinator.device_identifier or coordinator.config_entry.entry_id
         self._attr_unique_id = f"{identifier}_{description.key}"
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, identifier)},

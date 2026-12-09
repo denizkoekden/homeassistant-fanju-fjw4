@@ -90,6 +90,8 @@ class FanjuDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Bound device metadata (cloud: from getBindedDevice; local: learned from
         # the first upload's embedded MAC).
         self.device: dict[str, Any] = {}
+        # Identifier the sensors registered their device under at setup.
+        self.device_identifier: str | None = None
 
         if self.mode == MODE_LOCAL:
             super().__init__(hass, _LOGGER, name=DOMAIN, config_entry=entry)

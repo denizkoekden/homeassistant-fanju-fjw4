@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.device_registry import DeviceEntry
 
-from .const import MODE_LOCAL
+from .const import DOMAIN, MODE_LOCAL
 from .coordinator import FanjuConfigEntry, FanjuDataUpdateCoordinator
 
 PLATFORMS: list[Platform] = [Platform.SENSOR]
@@ -29,6 +30,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: FanjuConfigEntry) -> boo
 async def async_unload_entry(hass: HomeAssistant, entry: FanjuConfigEntry) -> bool:
     """Unload a config entry."""
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, entry: FanjuConfigEntry, device_entry: DeviceEntry
+) -> bool:
+    """Allow removing devices left over from an earlier identifier (e.g. cloud mode)."""
+    coordinator = getattr(entry, "runtime_data", None)
+    current = coordinator.device_identifier if coordinator else None
+    return current is not None and (DOMAIN, current) not in device_entry.identifiers
 
 
 async def _async_update_listener(hass: HomeAssistant, entry: FanjuConfigEntry) -> None:
