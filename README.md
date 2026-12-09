@@ -39,6 +39,15 @@ repoints the module at Home Assistant for you. Some of these modules forget that
 after a power cut, so it re-checks every few minutes and sets it again if the
 station has drifted back to the cloud.
 
+If you've entered the station's IP address, the integration only accepts
+packets from that address (and the cloud's replies to them). Anything else that
+sends to port 10000 is ignored and logged once, so another device on your network
+can't feed the sensors made-up readings. That also means: if the station gets a
+new IP from your router, its readings are ignored until you update the address
+under **Configure** — or let the integration manage the station, which finds it
+again by its MAC address. A fixed DHCP lease for the station avoids the problem
+altogether. With no station IP entered, nothing is filtered.
+
 Be patient after the first setup: it can take a while for the first reading to
 show up — usually a few minutes, but give it **15–30 minutes** before worrying.
 The module sometimes keeps sending to its previous target until it next cycles,

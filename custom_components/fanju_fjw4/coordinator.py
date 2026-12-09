@@ -56,8 +56,12 @@ from .hiflying import (
     local_source_ip_for,
 )
 from .protocol import parse_upload
+from .sender import Sender, classify_sender, resolve_station_ip
 
 _LOGGER = logging.getLogger(__name__)
+
+# Cap on how many distinct rejected sender addresses get their own warning.
+_MAX_WARNED_SENDERS = 32
 
 type FanjuConfigEntry = ConfigEntry[FanjuDataUpdateCoordinator]
 
@@ -113,6 +117,10 @@ class FanjuDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._transport: asyncio.DatagramTransport | None = None
             self._cloud_ip: str | None = None
             self._station_addr: tuple[str, int] | None = None
+            # Resolved address of the configured station host; None means no
+            # host is configured (or it didn't resolve) and nothing is filtered.
+            self._station_ip: str | None = None
+            self._warned_senders: set[str] = set()
             self._config_task: asyncio.Task[None] | None = None
             return
 
@@ -157,6 +165,8 @@ class FanjuDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     err,
                 )
 
+        await self._async_resolve_station_ip()
+
         await self.hass.loop.create_datagram_endpoint(
             lambda: _UploadProtocol(self),
             local_addr=("0.0.0.0", self._listen_port),
@@ -177,6 +187,21 @@ class FanjuDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self._transport is not None:
             self._transport.close()
             self._transport = None
+
+    async def _async_resolve_station_ip(self) -> None:
+        """Resolve the configured station host to the address uploads come from."""
+        try:
+            self._station_ip = await self.hass.async_add_executor_job(
+                resolve_station_ip, self._station_host
+            )
+        except OSError as err:
+            self._station_ip = None
+            _LOGGER.warning(
+                "Could not resolve station host %s (%s); accepting uploads from "
+                "any address for now",
+                self._station_host,
+                err,
+            )
 
     async def _async_station_config_monitor(self) -> None:
         """Periodically ensure the station still uploads to Home Assistant."""
@@ -203,9 +228,13 @@ class FanjuDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         if host != self._station_host:
             self._station_host = host
+            await self._async_resolve_station_ip()
             data = dict(self.config_entry.data)
             data[CONF_STATION_HOST] = host
             self.hass.config_entries.async_update_entry(self.config_entry, data=data)
+        elif self._station_ip is None:
+            # An earlier resolution failed; try again.
+            await self._async_resolve_station_ip()
 
         if not self._target_host and target_host:
             self._target_host = target_host
@@ -253,10 +282,31 @@ class FanjuDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     def _handle_datagram(self, data: bytes, addr: tuple[str, int]) -> None:
         """Handle a datagram from the station or a reply from the cloud."""
+        sender = classify_sender(
+            addr[0], cloud_ip=self._cloud_ip, station_ip=self._station_ip
+        )
+
         # Reply from the cloud -> relay back to the station so it gets its ack.
-        if self._cloud_ip and addr[0] == self._cloud_ip:
+        if sender is Sender.CLOUD:
             if self._station_addr and self._transport:
                 self._transport.sendto(data, self._station_addr)
+            return
+
+        # A station host is configured and this isn't it: drop it, so other
+        # devices can neither inject readings nor receive the cloud's replies.
+        if sender is Sender.IGNORE:
+            if (
+                addr[0] not in self._warned_senders
+                and len(self._warned_senders) < _MAX_WARNED_SENDERS
+            ):
+                self._warned_senders.add(addr[0])
+                _LOGGER.warning(
+                    "Ignoring UDP datagram from %s: only the configured station "
+                    "at %s is accepted. If the station's IP address has changed, "
+                    "update it under Configure (a fixed DHCP lease avoids this)",
+                    addr[0],
+                    self._station_host,
+                )
             return
 
         self._station_addr = addr
